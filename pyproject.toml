@@ -211,6 +211,10 @@ ignore = [
     "F821", # undefined-name
 ]
 
+# Configure McCabe complexity checking
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
 # Per-file rule exceptions
 [tool.ruff.lint.per-file-ignores]
 "test*.py" = ["S101", "F401", "F403"]
