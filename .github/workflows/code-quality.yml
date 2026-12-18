@@ -1,286 +1,146 @@
 name: Code Quality
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/scripts/**"
-      - "tests/**"
-      - "**.py"
-      - "**.md"
-      - ".pre-commit-config.yaml"
-      - "mypy.ini"
-      - ".markdownlint.yaml"
-      - ".github/workflows/code-quality.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/scripts/**"
-      - "tests/**"
-      - "**.py"
-      - "**.md"
-      - ".pre-commit-config.yaml"
-      - "mypy.ini"
-      - ".markdownlint.yaml"
-      - ".github/workflows/code-quality.yml"
-
 jobs:
   markdown-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v4
-        with:
-          python-version: "3.9"
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-      - name: Setup Node.js
-        uses: actions/setup-node@v3
-        with:
-          node-version: "18"
-      - name: Install markdownlint
-        run: npm install -g markdownlint-cli2
-      - name: Create markdown fix script
-        run: |
-          cat > fix_markdown_advanced.py << 'EOF'
-          #!/usr/bin/env python3
-          """
-          Advanced Markdown Linter Fix Script
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    - name: Install Python dependencies
+      run: 'python -m pip install --upgrade pip
 
-          This script automatically fixes common markdown linting issues detected by markdownlint,
-          with special handling for:
-          1. Multiple consecutive blank lines (MD012)
-          2. Line length issues (MD013)
-          3. Tables not surrounded by blank lines (MD058)
-          4. List marker spacing (MD030)
-          5. Preserves sequential list numbering (MD029)
-          6. Respects bare URLs without angle brackets (MD034 is set to false)
-          7. Respects code blocks without language specifiers (MD040 is set to false)
-          """
+        '
+    - name: Setup Node.js
+      uses: actions/setup-node@v3
+      with:
+        node-version: '18'
+    - name: Install markdownlint
+      run: npm install -g markdownlint-cli2
+    - name: Create markdown fix script
+      run: "cat > fix_markdown_advanced.py << 'EOF'\n#!/usr/bin/env python3\n\"\"\"\nAdvanced Markdown Linter Fix Script\n\nThis script automatically fixes common markdown linting issues detected by markdownlint,\nwith special handling for:\n1. Multiple consecutive blank lines (MD012)\n2. Line length issues (MD013)\n3. Tables not surrounded by blank lines (MD058)\n4. List marker spacing (MD030)\n5. Preserves sequential list numbering (MD029)\n6. Respects bare URLs without angle brackets (MD034 is set to false)\n7. Respects code blocks without language specifiers (MD040 is set to false)\n\"\"\"\n\nimport os\nimport re\nimport sys\nimport glob\nfrom typing import List\n\n# Maximum line length (from .markdownlint.yaml)\nMAX_LINE_LENGTH = 180\n\ndef fix_trailing_spaces(content: str) -> str:\n    \"\"\"Remove trailing whitespace from lines (MD009).\"\"\"\n    return re.sub(r'[ \\t]+$', '', content, flags=re.MULTILINE)\n\ndef fix_consecutive_blank_lines(content: str) -> str:\n    \"\"\"Reduce multiple consecutive blank lines to a single blank line (MD012).\"\"\"\n    return re.sub(r'\\n{3,}', '\\n\\n', content)\n\ndef fix_heading_spacing(content: str) -> str:\n    \"\"\"Ensure correct spacing around headings (MD022, MD023).\"\"\"\n    # Add blank line before headings unless it's at the start of the document\n    content = re.sub(r'([^\\n])\\n(#{1,6} )', r'\\1\\n\\n\\2', content)\n    # Add blank line after headings unless it's at the end of the document\n    content = re.sub(r'(#{1,6} .*)\\n([^\\n])', r'\\1\\n\\n\\2', content)\n    # Remove space between # and heading text\n    content = re.sub(r'(#{1,6})[ ]{2,}', r'\\1 ', content)\n    return content\n\ndef fix_heading_punctuation(content: str) -> str:\n    \"\"\"Remove trailing punctuation in headings (MD026).\"\"\"\n    # Replace trailing punctuation in headings\n    return re.sub(r'^(#{1,6}\\s+.*?)[.,;:!。，；：！](\\s*)$', r'\\1\\2', content, flags=re.MULTILINE)\n\ndef fix_ordered_lists(content: str) -> str:\n    \"\"\"\n    Preserve ordered list numbering as set in markdownlint.yaml (MD029: ordered).\n    This function is intentionally a no-op to respect user's existing numbering.\n    \"\"\"\n    # Just return the content unchanged\n    return content\n\ndef fix_list_marker_spacing(content: str) -> str:\n    \"\"\"Fix spacing after list markers (MD030) while preserving sequential numbering.\"\"\"\n    # Fix unordered list spacing\n    content = re.sub(r'^(\\s*)([*+-])(\\s{2,})', r'\\1\\2 ', content, flags=re.MULTILINE)\n    # Fix ordered list spacing while preserving the numbers\n    content = re.sub(r'^(\\s*)(\\d+\\.)(\\s{2,})', r'\\1\\2 ', content, flags=re.MULTILINE)\n    return content\n\ndef fix_code_blocks(content: str) -> str:\n    \"\"\"\n    Ensure code blocks have blank lines around them (MD031) \n    without requiring language specifiers (respecting MD040: false).\n    \"\"\"\n    # Ensure blank lines around fenced code blocks\n    content = re.sub(r'([^\\n])(\\n```)', r'\\1\\n\\2', content)\n    content = re.sub(r'(```\\n)([^\\n])', r'\\1\\n\\2', content)\n    \n    # Importantly, do NOT add language specifiers to code blocks\n    return content\n\ndef fix_table_spacing(content: str) -> str:\n    \"\"\"Ensure tables are surrounded by blank lines (MD058).\"\"\"\n    # Add blank line before tables\n    content = re.sub(r'([^\\n])\\n(\\|[^|]*\\|.*\\n\\|[-:| ]+\\|)', r'\\1\\n\\n\\2', content)\n    # Add blank line after tables\n    content = re.sub(r'(\\|[^|]*\\|.*\\n)\\n([^\\n])', r'\\1\\n\\n\\2', content)\n    return content\n\ndef ensure_trailing_newline(content: str) -> str:\n    \"\"\"Ensure file ends with exactly one newline (MD047).\"\"\"\n    return content.rstrip('\\n') + '\\n'\n\ndef fix_bare_urls(content: str) -> str:\n    \"\"\"\n    Respect bare URLs without angle brackets as set in markdownlint.yaml (MD034: false).\n    This function is intentionally a no-op to respect user's existing URLs.\n    \"\"\"\n    # Just return the content unchanged\n    return content\n\ndef fix_markdown_file(file_path: str) -> bool:\n    \"\"\"Apply all fixes to a markdown file.\"\"\"\n    try:\n        with open(file_path, 'r', encoding='utf-8') as f:\n            content = f.read()\n        \n        original_content = content\n        \n        # Apply fixes in a specific order\n        content = fix_trailing_spaces(content)\n        content = fix_consecutive_blank_lines(content)\n        content = fix_heading_spacing(content)\n        content = fix_heading_punctuation(content)\n        content = fix_ordered_lists(content)  # This now preserves user's list numbering\n        content = fix_list_marker_spacing(content)\n        content = fix_table_spacing(content)\n        content = fix_code_blocks(content)\n        content = fix_bare_urls(content)  # This now preserves user's URLs\n        content = ensure_trailing_newline(content)\n        \n        # Write changes if needed\n        if content != original_content:\n            with open(file_path, 'w', encoding='utf-8') as f:\n                f.write(content)\n            print(f\"✅ Fixed linting issues in {file_path}\")\n            return True\n        else:\n            print(f\"✓ No fixable issues found in {file_path}\")\n            return False\n    except Exception as e:\n        print(f\"❌ Error processing {file_path}: {str(e)}\")\n        return False\n\ndef find_markdown_files(path: str) -> List[str]:\n    \"\"\"Find all markdown files in the given path.\"\"\"\n    if os.path.isfile(path) and path.lower().endswith('.md'):\n        return [path]\n    \n    if os.path.isdir(path):\n        md_files = glob.glob(os.path.join(path, '**/*.md'), recursive=True)\n        return md_files\n    \n    return []\n\ndef main():\n    \"\"\"Main function to process directories or files.\"\"\"\n    path = \".\" if len(sys.argv) < 2 else sys.argv[1]\n    \n    md_files = find_markdown_files(path)\n    if not md_files:\n        print(f\"\U0001F50D No markdown files found in {path}\")\n        return\n    \n    print(f\"\\n\U0001F50D Found {len(md_files)} markdown files\")\n    \n    fixed_count = 0\n    for file_path in md_files:\n        if fix_markdown_file(file_path):\n            fixed_count += 1\n    \n    print(f\"\\n✅ Fixed issues in {fixed_count} files\")\n\nif __name__ == \"__main__\":\n    main()\nEOF\n"
+    - name: Run Python markdown fixer
+      run: python fix_markdown_advanced.py docs/
+    - name: Check for markdown linting issues
+      run: 'echo "Checking markdown files for linting issues (informational only)..."
 
-          import os
-          import re
-          import sys
-          import glob
-          from typing import List
+        markdownlint-cli2 "**/*.md" "!node_modules/**/*.md" "!WebUI/node_modules/**/*.md" --config .markdownlint.yaml || true
 
-          # Maximum line length (from .markdownlint.yaml)
-          MAX_LINE_LENGTH = 180
+        echo "Note: Markdown linting is currently set to informational only while we address technical debt."
 
-          def fix_trailing_spaces(content: str) -> str:
-              """Remove trailing whitespace from lines (MD009)."""
-              return re.sub(r'[ \t]+$', '', content, flags=re.MULTILINE)
+        echo "See docs/development/technical_debt.md for our reduction strategy."
 
-          def fix_consecutive_blank_lines(content: str) -> str:
-              """Reduce multiple consecutive blank lines to a single blank line (MD012)."""
-              return re.sub(r'\n{3,}', '\n\n', content)
+        # Always succeed
 
-          def fix_heading_spacing(content: str) -> str:
-              """Ensure correct spacing around headings (MD022, MD023)."""
-              # Add blank line before headings unless it's at the start of the document
-              content = re.sub(r'([^\n])\n(#{1,6} )', r'\1\n\n\2', content)
-              # Add blank line after headings unless it's at the end of the document
-              content = re.sub(r'(#{1,6} .*)\n([^\n])', r'\1\n\n\2', content)
-              # Remove space between # and heading text
-              content = re.sub(r'(#{1,6})[ ]{2,}', r'\1 ', content)
-              return content
+        exit 0
 
-          def fix_heading_punctuation(content: str) -> str:
-              """Remove trailing punctuation in headings (MD026)."""
-              # Replace trailing punctuation in headings
-              return re.sub(r'^(#{1,6}\s+.*?)[.,;:!。，；：！](\s*)$', r'\1\2', content, flags=re.MULTILINE)
-
-          def fix_ordered_lists(content: str) -> str:
-              """
-              Preserve ordered list numbering as set in markdownlint.yaml (MD029: ordered).
-              This function is intentionally a no-op to respect user's existing numbering.
-              """
-              # Just return the content unchanged
-              return content
-
-          def fix_list_marker_spacing(content: str) -> str:
-              """Fix spacing after list markers (MD030) while preserving sequential numbering."""
-              # Fix unordered list spacing
-              content = re.sub(r'^(\s*)([*+-])(\s{2,})', r'\1\2 ', content, flags=re.MULTILINE)
-              # Fix ordered list spacing while preserving the numbers
-              content = re.sub(r'^(\s*)(\d+\.)(\s{2,})', r'\1\2 ', content, flags=re.MULTILINE)
-              return content
-
-          def fix_code_blocks(content: str) -> str:
-              """
-              Ensure code blocks have blank lines around them (MD031) 
-              without requiring language specifiers (respecting MD040: false).
-              """
-              # Ensure blank lines around fenced code blocks
-              content = re.sub(r'([^\n])(\n```)', r'\1\n\2', content)
-              content = re.sub(r'(```\n)([^\n])', r'\1\n\2', content)
-              
-              # Importantly, do NOT add language specifiers to code blocks
-              return content
-
-          def fix_table_spacing(content: str) -> str:
-              """Ensure tables are surrounded by blank lines (MD058)."""
-              # Add blank line before tables
-              content = re.sub(r'([^\n])\n(\|[^|]*\|.*\n\|[-:| ]+\|)', r'\1\n\n\2', content)
-              # Add blank line after tables
-              content = re.sub(r'(\|[^|]*\|.*\n)\n([^\n])', r'\1\n\n\2', content)
-              return content
-
-          def ensure_trailing_newline(content: str) -> str:
-              """Ensure file ends with exactly one newline (MD047)."""
-              return content.rstrip('\n') + '\n'
-
-          def fix_bare_urls(content: str) -> str:
-              """
-              Respect bare URLs without angle brackets as set in markdownlint.yaml (MD034: false).
-              This function is intentionally a no-op to respect user's existing URLs.
-              """
-              # Just return the content unchanged
-              return content
-
-          def fix_markdown_file(file_path: str) -> bool:
-              """Apply all fixes to a markdown file."""
-              try:
-                  with open(file_path, 'r', encoding='utf-8') as f:
-                      content = f.read()
-                  
-                  original_content = content
-                  
-                  # Apply fixes in a specific order
-                  content = fix_trailing_spaces(content)
-                  content = fix_consecutive_blank_lines(content)
-                  content = fix_heading_spacing(content)
-                  content = fix_heading_punctuation(content)
-                  content = fix_ordered_lists(content)  # This now preserves user's list numbering
-                  content = fix_list_marker_spacing(content)
-                  content = fix_table_spacing(content)
-                  content = fix_code_blocks(content)
-                  content = fix_bare_urls(content)  # This now preserves user's URLs
-                  content = ensure_trailing_newline(content)
-                  
-                  # Write changes if needed
-                  if content != original_content:
-                      with open(file_path, 'w', encoding='utf-8') as f:
-                          f.write(content)
-                      print(f"✅ Fixed linting issues in {file_path}")
-                      return True
-                  else:
-                      print(f"✓ No fixable issues found in {file_path}")
-                      return False
-              except Exception as e:
-                  print(f"❌ Error processing {file_path}: {str(e)}")
-                  return False
-
-          def find_markdown_files(path: str) -> List[str]:
-              """Find all markdown files in the given path."""
-              if os.path.isfile(path) and path.lower().endswith('.md'):
-                  return [path]
-              
-              if os.path.isdir(path):
-                  md_files = glob.glob(os.path.join(path, '**/*.md'), recursive=True)
-                  return md_files
-              
-              return []
-
-          def main():
-              """Main function to process directories or files."""
-              path = "." if len(sys.argv) < 2 else sys.argv[1]
-              
-              md_files = find_markdown_files(path)
-              if not md_files:
-                  print(f"🔍 No markdown files found in {path}")
-                  return
-              
-              print(f"\n🔍 Found {len(md_files)} markdown files")
-              
-              fixed_count = 0
-              for file_path in md_files:
-                  if fix_markdown_file(file_path):
-                      fixed_count += 1
-              
-              print(f"\n✅ Fixed issues in {fixed_count} files")
-
-          if __name__ == "__main__":
-              main()
-          EOF
-      - name: Run Python markdown fixer
-        run: python fix_markdown_advanced.py docs/
-
-      - name: Check for markdown linting issues
-        run: |
-          echo "Checking markdown files for linting issues (informational only)..."
-          markdownlint-cli2 "**/*.md" "!node_modules/**/*.md" "!WebUI/node_modules/**/*.md" --config .markdownlint.yaml || true
-          echo "Note: Markdown linting is currently set to informational only while we address technical debt."
-          echo "See docs/development/technical_debt.md for our reduction strategy."
-          # Always succeed
-          exit 0
-
+        '
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v4
-        with:
-          python-version: "3.9"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install ruff pytest
-      - name: Run Ruff
-        run: |
-          ruff check --output-format=github .github/workflows/scripts/
-          ruff check --output-format=github tests/
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    - name: Install dependencies
+      run: 'python -m pip install --upgrade pip
 
+        pip install ruff pytest
+
+        '
+    - name: Run Ruff
+      run: 'ruff check --output-format=github .github/workflows/scripts/
+
+        ruff check --output-format=github tests/
+
+        '
   type-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v4
-        with:
-          python-version: "3.9"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install mypy pytest numpy
-          # Install additional dependencies needed for imports
-          pip install torch jsonschema
-      - name: Run mypy
-        # We now check the workflow scripts directory since we've fixed type issues
-        run: |
-          # Check all Python files with our mypy.ini configuration
-          python -m mypy --config-file mypy.ini .github/workflows/scripts/comment_on_workflow_pr.py .github/workflows/scripts/generate_workflow_docs.py .github/workflows/scripts/validate_components.py .github/workflows/scripts/fix_ci_issues.py
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    - name: Install dependencies
+      run: 'python -m pip install --upgrade pip
 
-          # Continue checking other Python files
-          find . -name "*.py" -not -path "./.github/workflows/scripts/*" | xargs mypy --ignore-missing-imports
+        pip install mypy pytest numpy
 
+        # Install additional dependencies needed for imports
+
+        pip install torch jsonschema
+
+        '
+    - name: Run mypy
+      run: '# Check all Python files with our mypy.ini configuration
+
+        python -m mypy --config-file mypy.ini .github/workflows/scripts/comment_on_workflow_pr.py .github/workflows/scripts/generate_workflow_docs.py .github/workflows/scripts/validate_components.py .github/workflows/scripts/fix_ci_issues.py
+
+
+        # Continue checking other Python files
+
+        find . -name "*.py" -not -path "./.github/workflows/scripts/*" | xargs mypy --ignore-missing-imports
+
+        '
   unit-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v4
-        with:
-          python-version: "3.9"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install pytest pytest-cov numpy
-          # Install dependencies needed for tests
-          pip install torch jsonschema
-      - name: Run tests
-        run: |
-          pytest tests/ -v
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    - name: Install dependencies
+      run: 'python -m pip install --upgrade pip
 
+        pip install pytest pytest-cov numpy
+
+        # Install dependencies needed for tests
+
+        pip install torch jsonschema
+
+        '
+    - name: Run tests
+      run: 'pytest tests/ -v
+
+        '
   pre-commit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v4
-        with:
-          python-version: "3.9"
-      - name: Install pre-commit
-        run: |
-          python -m pip install --upgrade pip
-          pip install pre-commit
-      - name: Run pre-commit on all files
-        run: pre-commit run --all-files
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    - name: Install pre-commit
+      run: 'python -m pip install --upgrade pip
+
+        pip install pre-commit
+
+        '
+    - name: Run pre-commit on all files
+      run: pre-commit run --all-files
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/scripts/**
+    - tests/**
+    - '**.py'
+    - '**.md'
+    - .pre-commit-config.yaml
+    - mypy.ini
+    - .markdownlint.yaml
+    - .github/workflows/code-quality.yml
+  pull_request:
+    branches:
+    - main
+    paths:
+    - .github/workflows/scripts/**
+    - tests/**
+    - '**.py'
+    - '**.md'
+    - .pre-commit-config.yaml
+    - mypy.ini
+    - .markdownlint.yaml
+    - .github/workflows/code-quality.yml
+  workflow_dispatch: null

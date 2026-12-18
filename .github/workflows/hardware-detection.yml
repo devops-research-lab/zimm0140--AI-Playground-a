@@ -1,127 +1,113 @@
 name: Hardware Detection Tests
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - "hardware_detection/**"
-      - "tools/hardware/**"
-      - ".github/workflows/hardware-detection.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "hardware_detection/**"
-      - "tools/hardware/**"
-      - ".github/workflows/hardware-detection.yml"
-
 env:
   PYTHONPATH: ${{ github.workspace }}
-  CI_TESTING: "true"
-  SIMULATED_HARDWARE: "base"
-
+  CI_TESTING: 'true'
+  SIMULATED_HARDWARE: base
 jobs:
   test:
-    if: false # Disabled
+    if: false
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.11"]
+        os:
+        - ubuntu-latest
+        - windows-latest
+        python-version:
+        - '3.10'
+        - '3.11'
         include:
-          # Include Ubuntu for future cross-platform support
-          - os: ubuntu-latest
-            python-version: "3.12"
-            experimental: true
-
+        - os: ubuntu-latest
+          python-version: '3.12'
+          experimental: true
     continue-on-error: ${{ matrix.experimental || false }}
-
     steps:
-      - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: pip
+    - name: Install dependencies (Windows)
+      if: runner.os == 'Windows'
+      run: 'python -m pip install --upgrade pip
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: "pip"
+        pip install pytest pytest-cov types-requests mypy ruff
 
-      - name: Install dependencies (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          python -m pip install --upgrade pip
-          pip install pytest pytest-cov types-requests mypy ruff
-          pip install -e .
-        shell: pwsh
+        pip install -e .
 
-      - name: Install dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          python -m pip install --upgrade pip
-          pip install pytest pytest-cov types-requests mypy ruff
-          pip install -e .
-        shell: bash
+        '
+      shell: pwsh
+    - name: Install dependencies (Linux)
+      if: runner.os == 'Linux'
+      run: 'python -m pip install --upgrade pip
 
-      - name: Run tests (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          python -m pytest -v hardware_detection/tests/ --cov=hardware_detection --cov-report=term-missing --import-mode=append
-        shell: pwsh
+        pip install pytest pytest-cov types-requests mypy ruff
 
-      - name: Run tests (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          python -m pytest -v hardware_detection/tests/ --cov=hardware_detection --cov-report=term-missing --import-mode=append
-        shell: bash
+        pip install -e .
 
+        '
+      shell: bash
+    - name: Run tests (Windows)
+      if: runner.os == 'Windows'
+      run: 'python -m pytest -v hardware_detection/tests/ --cov=hardware_detection --cov-report=term-missing --import-mode=append
+
+        '
+      shell: pwsh
+    - name: Run tests (Linux)
+      if: runner.os == 'Linux'
+      run: 'python -m pytest -v hardware_detection/tests/ --cov=hardware_detection --cov-report=term-missing --import-mode=append
+
+        '
+      shell: bash
   docker-tests:
     name: Docker Tests
     runs-on: windows-latest
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
     steps:
-      - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+    - name: Set up Docker Desktop
+      uses: crazy-max/ghaction-setup-docker@v2
+      with:
+        version: latest
+    - name: Build test image
+      run: 'docker build -t hardware-detection:test -f hardware_detection/Dockerfile .
 
-      - name: Set up Docker Desktop
-        uses: crazy-max/ghaction-setup-docker@v2
-        with:
-          version: latest
+        '
+      shell: pwsh
+    - name: Run tests in container
+      run: 'docker run --rm hardware-detection:test pytest -v /app/hardware_detection/tests/
 
-      - name: Build test image
-        run: |
-          docker build -t hardware-detection:test -f hardware_detection/Dockerfile .
-        shell: pwsh
-
-      - name: Run tests in container
-        run: |
-          docker run --rm hardware-detection:test pytest -v /app/hardware_detection/tests/
-        shell: pwsh
-
+        '
+      shell: pwsh
   integration-test:
     name: Integration Test
     runs-on: windows-latest
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
     steps:
-      - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: pip
+    - name: Install dependencies
+      run: 'python -m pip install --upgrade pip
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
+        pip install pytest pytest-cov types-requests mypy ruff
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install pytest pytest-cov types-requests mypy ruff
-          pip install -e .
-        shell: pwsh
+        pip install -e .
 
-      - name: Run integration tests
-        env:
-          SIMULATED_HARDWARE: "acm"
-        run: |
-          python -m pytest -v hardware_detection/tests/test_detection.py::test_detect_hardware_type_acm
-        shell: pwsh
+        '
+      shell: pwsh
+    - name: Run integration tests
+      env:
+        SIMULATED_HARDWARE: acm
+      run: 'python -m pytest -v hardware_detection/tests/test_detection.py::test_detect_hardware_type_acm
+
+        '
+      shell: pwsh
+'on':
+  workflow_dispatch: null

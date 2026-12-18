@@ -1,58 +1,43 @@
 name: Markdown Linting
-
-on:
-  push:
-    paths:
-      - "**/*.md"
-      - ".markdownlint.yaml"
-      - ".github/workflows/markdown-lint.yml"
-      - "tools/scripts/fix_markdown_files.py"
-  pull_request:
-    paths:
-      - "**/*.md"
-      - ".markdownlint.yaml"
-      - ".github/workflows/markdown-lint.yml"
-      - "tools/scripts/fix_markdown_files.py"
-
 jobs:
   fix-and-lint-markdown:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+    - name: Install dependencies
+      run: 'npm install -g markdownlint-cli2
 
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: "3.10"
+        '
+    - name: Fix and lint Markdown
+      run: 'chmod +x .github/workflows/fix-markdown.sh
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "18"
+        .github/workflows/fix-markdown.sh
 
-      - name: Install dependencies
-        run: |
-          npm install -g markdownlint-cli2
-
-      - name: Fix and lint Markdown
-        run: |
-          chmod +x .github/workflows/fix-markdown.sh
-          .github/workflows/fix-markdown.sh
-
-      - name: Commit changes if needed
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-
-          # Check if there are changes
-          if git diff --quiet; then
-            echo "No changes to commit"
-            exit 0
-          fi
-
-          git add -A
-          git commit -m "Auto-fix markdown issues [skip ci]"
-          git push
+        '
+    - name: Commit changes if needed
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      run: "git config --local user.email \"action@github.com\"\ngit config --local user.name \"GitHub Action\"\n\n# Check if there are changes\nif git diff --quiet; then\n  echo \"No changes to commit\"\n  exit 0\nfi\n\ngit add -A\ngit commit -m \"Auto-fix markdown issues [skip ci]\"\ngit push\n"
+'on':
+  push:
+    paths:
+    - '**/*.md'
+    - .markdownlint.yaml
+    - .github/workflows/markdown-lint.yml
+    - tools/scripts/fix_markdown_files.py
+  pull_request:
+    paths:
+    - '**/*.md'
+    - .markdownlint.yaml
+    - .github/workflows/markdown-lint.yml
+    - tools/scripts/fix_markdown_files.py
+  workflow_dispatch: null

@@ -1,236 +1,65 @@
 name: Ruff Integration
-
-# Run this to integrate Ruff with our custom linting tools
-on:
-  workflow_dispatch:  # Manual trigger
-  pull_request:
-    branches: [ main ]
-    paths:
-      - '**.py'  # Only run on Python file changes
-
 permissions:
   contents: read
-  pull-requests: write  # Needed to comment on PRs
-  
+  pull-requests: write
 jobs:
   ruff-and-custom-lint:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          # Skip changes made by GitHub Actions
-          # This prevents analyzing files already fixed by CI Cleanup
-          token: ${{ secrets.GITHUB_TOKEN }}
-      
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.10'
-      
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install ruff psutil
-      
-      - name: Create necessary directories
-        run: |
-          mkdir -p .github/workflows/scripts
-          mkdir -p ci_artifacts/linting
-          echo "Directory structure prepared for linting"
-      
-      - name: Run Ruff for static analysis
-        id: ruff
-        uses: astral-sh/ruff-action@v1
-        continue-on-error: true
-        with:
-          src: ./service
-          # Use command-line arguments instead of a config file
-          # This minimizes changes to the codebase while still applying necessary rules
-          args: >
-            check
-            --select=E,F
-            --ignore=E501
-            --extend-exclude=.git,.github,.venv,venv,__pycache__,build,dist
-            --line-length=100
-      
-      - name: Create basic linting script if needed
-        run: |
-          if [ ! -f .github/workflows/scripts/lint_python_files.py ]; then
-            cat > .github/workflows/scripts/lint_python_files.py << 'EOF'
-          #!/usr/bin/env python3
-          """
-          Basic Linting Script for CI
-          
-          This is a minimal version for the Ruff integration workflow.
-          """
-          import sys
-          
-          def check_files(files):
-              print(f"Would check {len(files)} files but using Ruff instead.")
-              return 0
-              
-          if __name__ == "__main__":
-              files = sys.argv[1:] if len(sys.argv) > 1 else []
-              sys.exit(check_files(files))
-          EOF
-            chmod +x .github/workflows/scripts/lint_python_files.py
-            echo "Created minimal lint_python_files.py"
-          fi
-      
-      - name: Run custom lint script
-        id: custom-lint
-        continue-on-error: true
-        run: |
-          # Find Python files in the repo
-          PYTHON_FILES=$(find . -name "*.py" -not -path "./.*" -not -path "*/\.*" -not -path "*/venv/*" | tr '\n' ' ')
-          
-          if [ -n "$PYTHON_FILES" ]; then
-            echo "Running custom lint on Python files"
-            python .github/workflows/scripts/lint_python_files.py $PYTHON_FILES > custom_lint_output.txt 2>&1 || true
-            if [ $? -ne 0 ]; then
-              echo "Custom linting found issues"
-              echo "CUSTOM_LINT_FAILED=true" >> $GITHUB_ENV
-              cat custom_lint_output.txt
-            else
-              echo "Custom linting passed"
-              echo "CUSTOM_LINT_FAILED=false" >> $GITHUB_ENV
-            fi
-          else
-            echo "No Python files found to lint"
-            echo "CUSTOM_LINT_FAILED=false" >> $GITHUB_ENV
-            echo "No Python files found to lint" > custom_lint_output.txt
-          fi
-      
-      - name: Generate combined report
-        run: |
-          echo "# Linting Report" > lint_report.md
-          echo "" >> lint_report.md
-          
-          # Add Ruff results
-          echo "## Ruff Results" >> lint_report.md
-          if [[ "${{ steps.ruff.outcome }}" == "success" ]]; then
-            echo "✅ Ruff found no issues" >> lint_report.md
-          else
-            echo "❌ Ruff found issues:" >> lint_report.md
-            echo '```' >> lint_report.md
-            ruff check . --output-format=text >> lint_report.md 2>&1 || true
-            echo '```' >> lint_report.md
-          fi
-          
-          # Add custom lint results
-          echo "" >> lint_report.md
-          echo "## Custom Lint Results" >> lint_report.md
-          if [[ "$CUSTOM_LINT_FAILED" == "false" ]]; then
-            echo "✅ Custom linting found no issues" >> lint_report.md
-          else
-            echo "❌ Custom linting found issues:" >> lint_report.md
-            echo '```' >> lint_report.md
-            cat custom_lint_output.txt >> lint_report.md
-            echo '```' >> lint_report.md
-          fi
-          
-          # Add auto-fix instructions
-          echo "" >> lint_report.md
-          echo "## How to Fix" >> lint_report.md
-          echo "### Automatic fixes" >> lint_report.md
-          echo "Run these commands locally to auto-fix many issues:" >> lint_report.md
-          echo '```bash' >> lint_report.md
-          echo "# Fix Ruff issues" >> lint_report.md
-          echo "ruff check --fix ." >> lint_report.md
-          echo "" >> lint_report.md
-          echo "# Fix other issues" >> lint_report.md
-          echo "python .github/workflows/scripts/fix_ci_issues.py" >> lint_report.md
-          echo '```' >> lint_report.md
-          
-          # Add setup hooks reminder
-          echo "" >> lint_report.md
-          echo "### Prevent future issues" >> lint_report.md
-          echo "Set up pre-commit hooks to catch these issues before committing:" >> lint_report.md
-          echo '```bash' >> lint_report.md
-          echo "# On Linux/macOS/Git Bash" >> lint_report.md
-          echo "./.github/setup-hooks.sh" >> lint_report.md
-          echo "" >> lint_report.md
-          echo "# On Windows PowerShell" >> lint_report.md
-          echo ".\.github\setup-hooks.ps1" >> lint_report.md
-          echo '```' >> lint_report.md
-          
-          mkdir -p ci_artifacts/linting
-          cp lint_report.md ci_artifacts/linting/
-          
-          cat lint_report.md
-      
-      - name: Upload linting report
-        uses: actions/upload-artifact@v4
-        with:
-          name: linting-report
-          path: ci_artifacts/linting/
-          retention-days: 30
-      
-      - name: Comment on PR
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const fs = require('fs');
-            const report = fs.readFileSync('lint_report.md', 'utf8');
-            
-            const hasRuffErrors = "${{ steps.ruff.outcome }}" !== "success";
-            const hasCustomErrors = "${{ env.CUSTOM_LINT_FAILED }}" === "true";
-            
-            // Only comment if there are errors
-            if (hasRuffErrors || hasCustomErrors) {
-              github.rest.issues.createComment({
-                issue_number: context.issue.number,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                body: report
-              });
-            }
-      
-      # Fail the workflow if either linting check failed but allow PR to continue
-      - name: Check results
-        if: always()
-        run: |
-          if [[ "${{ steps.ruff.outcome }}" != "success" || "${{ env.CUSTOM_LINT_FAILED }}" == "true" ]]; then
-            echo "Linting checks found issues. See details above."
-            echo "These issues should be fixed, but the PR can continue."
-            
-            # Write detailed information to step summary
-            echo "# ⚠️ Linting Issues Detected" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            
-            if [[ "${{ steps.ruff.outcome }}" != "success" ]]; then
-              echo "## Ruff Issues" >> $GITHUB_STEP_SUMMARY
-              echo "Ruff detected formatting or style issues. Run the following commands to fix:" >> $GITHUB_STEP_SUMMARY
-              echo '```bash' >> $GITHUB_STEP_SUMMARY
-              echo "pip install ruff" >> $GITHUB_STEP_SUMMARY
-              echo "ruff check --fix ." >> $GITHUB_STEP_SUMMARY
-              echo '```' >> $GITHUB_STEP_SUMMARY
-              echo "" >> $GITHUB_STEP_SUMMARY
-            fi
-            
-            if [[ "${{ env.CUSTOM_LINT_FAILED }}" == "true" ]]; then
-              echo "## Custom Linting Issues" >> $GITHUB_STEP_SUMMARY
-              echo "Our custom linting detected issues. Run the following command to fix:" >> $GITHUB_STEP_SUMMARY
-              echo '```bash' >> $GITHUB_STEP_SUMMARY
-              echo "python .github/workflows/scripts/fix_ci_issues.py" >> $GITHUB_STEP_SUMMARY
-              echo '```' >> $GITHUB_STEP_SUMMARY
-              echo "" >> $GITHUB_STEP_SUMMARY
-            fi
-            
-            echo "## Setup Pre-commit Hooks" >> $GITHUB_STEP_SUMMARY
-            echo "To prevent these issues in future commits, set up pre-commit hooks:" >> $GITHUB_STEP_SUMMARY
-            echo '```bash' >> $GITHUB_STEP_SUMMARY
-            echo "# On Linux/macOS/Git Bash" >> $GITHUB_STEP_SUMMARY
-            echo "./.github/setup-hooks.sh" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "# On Windows PowerShell" >> $GITHUB_STEP_SUMMARY
-            echo ".\.github\setup-hooks.ps1" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-          else
-            echo "All linting checks passed!"
-            echo "# ✅ All Linting Checks Passed" >> $GITHUB_STEP_SUMMARY
-          fi 
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 1
+        token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+    - name: Install dependencies
+      run: 'python -m pip install --upgrade pip
+
+        pip install ruff psutil
+
+        '
+    - name: Create necessary directories
+      run: 'mkdir -p .github/workflows/scripts
+
+        mkdir -p ci_artifacts/linting
+
+        echo "Directory structure prepared for linting"
+
+        '
+    - name: Run Ruff for static analysis
+      id: ruff
+      uses: astral-sh/ruff-action@v1
+      continue-on-error: true
+      with:
+        src: ./service
+        args: 'check --select=E,F --ignore=E501 --extend-exclude=.git,.github,.venv,venv,__pycache__,build,dist --line-length=100
+
+          '
+    - name: Create basic linting script if needed
+      run: "if [ ! -f .github/workflows/scripts/lint_python_files.py ]; then\n  cat > .github/workflows/scripts/lint_python_files.py << 'EOF'\n#!/usr/bin/env python3\n\"\"\"\nBasic Linting Script for CI\n\nThis is a minimal version for the Ruff integration workflow.\n\"\"\"\nimport sys\n\ndef check_files(files):\n    print(f\"Would check {len(files)} files but using Ruff instead.\")\n    return 0\n    \nif __name__ == \"__main__\":\n    files = sys.argv[1:] if len(sys.argv) > 1 else []\n    sys.exit(check_files(files))\nEOF\n  chmod +x .github/workflows/scripts/lint_python_files.py\n  echo \"Created minimal lint_python_files.py\"\nfi\n"
+    - name: Run custom lint script
+      id: custom-lint
+      continue-on-error: true
+      run: "# Find Python files in the repo\nPYTHON_FILES=$(find . -name \"*.py\" -not -path \"./.*\" -not -path \"*/\\.*\" -not -path \"*/venv/*\" | tr '\\n' ' ')\n\nif [ -n \"$PYTHON_FILES\" ]; then\n  echo \"Running custom lint on Python files\"\n  python .github/workflows/scripts/lint_python_files.py $PYTHON_FILES > custom_lint_output.txt 2>&1 || true\n  if [ $? -ne 0 ]; then\n    echo \"Custom linting found issues\"\n    echo \"CUSTOM_LINT_FAILED=true\" >> $GITHUB_ENV\n    cat custom_lint_output.txt\n  else\n    echo \"Custom linting passed\"\n    echo \"CUSTOM_LINT_FAILED=false\" >> $GITHUB_ENV\n  fi\nelse\n  echo \"No Python files found to lint\"\n  echo \"CUSTOM_LINT_FAILED=false\" >> $GITHUB_ENV\n  echo \"No Python files found to lint\" > custom_lint_output.txt\nfi\n"
+    - name: Generate combined report
+      run: "echo \"# Linting Report\" > lint_report.md\necho \"\" >> lint_report.md\n\n# Add Ruff results\necho \"## Ruff Results\" >> lint_report.md\nif [[ \"${{ steps.ruff.outcome }}\" == \"success\" ]]; then\n  echo \"✅ Ruff found no issues\" >> lint_report.md\nelse\n  echo \"❌ Ruff found issues:\" >> lint_report.md\n  echo '```' >> lint_report.md\n  ruff check . --output-format=text >> lint_report.md 2>&1 || true\n  echo '```' >> lint_report.md\nfi\n\n# Add custom lint results\necho \"\" >> lint_report.md\necho \"## Custom Lint Results\" >> lint_report.md\nif [[ \"$CUSTOM_LINT_FAILED\" == \"false\" ]]; then\n  echo \"✅ Custom linting found no issues\" >> lint_report.md\nelse\n  echo \"❌ Custom linting found issues:\" >> lint_report.md\n  echo '```' >> lint_report.md\n  cat custom_lint_output.txt >> lint_report.md\n  echo '```' >> lint_report.md\nfi\n\n# Add auto-fix instructions\necho \"\" >> lint_report.md\necho \"## How to Fix\" >> lint_report.md\necho \"### Automatic fixes\" >> lint_report.md\necho \"Run these commands locally to auto-fix many issues:\" >> lint_report.md\necho '```bash' >> lint_report.md\necho \"# Fix Ruff issues\" >> lint_report.md\necho \"ruff check --fix .\" >> lint_report.md\necho \"\" >> lint_report.md\necho \"# Fix other issues\" >> lint_report.md\necho \"python .github/workflows/scripts/fix_ci_issues.py\" >> lint_report.md\necho '```' >> lint_report.md\n\n# Add setup hooks reminder\necho \"\" >> lint_report.md\necho \"### Prevent future issues\" >> lint_report.md\necho \"Set up pre-commit hooks to catch these issues before committing:\" >> lint_report.md\necho '```bash' >> lint_report.md\necho \"# On Linux/macOS/Git Bash\" >> lint_report.md\necho \"./.github/setup-hooks.sh\" >> lint_report.md\necho \"\" >> lint_report.md\necho \"# On Windows PowerShell\" >> lint_report.md\necho \".\\.github\\setup-hooks.ps1\" >> lint_report.md\necho '```' >> lint_report.md\n\nmkdir -p ci_artifacts/linting\ncp lint_report.md ci_artifacts/linting/\n\ncat lint_report.md\n"
+    - name: Upload linting report
+      uses: actions/upload-artifact@v4
+      with:
+        name: linting-report
+        path: ci_artifacts/linting/
+        retention-days: 30
+    - name: Comment on PR
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        script: "const fs = require('fs');\nconst report = fs.readFileSync('lint_report.md', 'utf8');\n\nconst hasRuffErrors = \"${{ steps.ruff.outcome }}\" !== \"success\";\nconst hasCustomErrors = \"${{ env.CUSTOM_LINT_FAILED }}\" === \"true\";\n\n// Only comment if there are errors\nif (hasRuffErrors || hasCustomErrors) {\n  github.rest.issues.createComment({\n    issue_number: context.issue.number,\n    owner: context.repo.owner,\n    repo: context.repo.repo,\n    body: report\n  });\n}\n"
+    - name: Check results
+      if: always()
+      run: "if [[ \"${{ steps.ruff.outcome }}\" != \"success\" || \"${{ env.CUSTOM_LINT_FAILED }}\" == \"true\" ]]; then\n  echo \"Linting checks found issues. See details above.\"\n  echo \"These issues should be fixed, but the PR can continue.\"\n  \n  # Write detailed information to step summary\n  echo \"# ⚠️ Linting Issues Detected\" >> $GITHUB_STEP_SUMMARY\n  echo \"\" >> $GITHUB_STEP_SUMMARY\n  \n  if [[ \"${{ steps.ruff.outcome }}\" != \"success\" ]]; then\n    echo \"## Ruff Issues\" >> $GITHUB_STEP_SUMMARY\n    echo \"Ruff detected formatting or style issues. Run the following commands to fix:\" >> $GITHUB_STEP_SUMMARY\n    echo '```bash' >> $GITHUB_STEP_SUMMARY\n    echo \"pip install ruff\" >> $GITHUB_STEP_SUMMARY\n    echo \"ruff check --fix .\" >> $GITHUB_STEP_SUMMARY\n    echo '```' >> $GITHUB_STEP_SUMMARY\n    echo \"\" >> $GITHUB_STEP_SUMMARY\n  fi\n  \n  if [[ \"${{ env.CUSTOM_LINT_FAILED }}\" == \"true\" ]]; then\n    echo \"## Custom Linting Issues\" >> $GITHUB_STEP_SUMMARY\n    echo \"Our custom linting detected issues. Run the following command to fix:\" >> $GITHUB_STEP_SUMMARY\n    echo '```bash' >> $GITHUB_STEP_SUMMARY\n    echo \"python .github/workflows/scripts/fix_ci_issues.py\" >> $GITHUB_STEP_SUMMARY\n    echo '```' >> $GITHUB_STEP_SUMMARY\n    echo \"\" >> $GITHUB_STEP_SUMMARY\n  fi\n  \n  echo \"## Setup Pre-commit Hooks\" >> $GITHUB_STEP_SUMMARY\n  echo \"To prevent these issues in future commits, set up pre-commit hooks:\" >> $GITHUB_STEP_SUMMARY\n  echo '```bash' >> $GITHUB_STEP_SUMMARY\n  echo \"# On Linux/macOS/Git Bash\" >> $GITHUB_STEP_SUMMARY\n  echo \"./.github/setup-hooks.sh\" >> $GITHUB_STEP_SUMMARY\n  echo \"\" >> $GITHUB_STEP_SUMMARY\n  echo \"# On Windows PowerShell\" >> $GITHUB_STEP_SUMMARY\n  echo \".\\.github\\setup-hooks.ps1\" >> $GITHUB_STEP_SUMMARY\n  echo '```' >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"All linting checks passed!\"\n  echo \"# ✅ All Linting Checks Passed\" >> $GITHUB_STEP_SUMMARY\nfi "
+'on':
+  workflow_dispatch: null

@@ -1,265 +1,58 @@
 name: CI Cleanup and Optimization
-
-# Run this workflow before the main CI workflow
-on:
-  workflow_dispatch:  # Manual trigger
-  push:
-    branches: [ main ]
-    paths:
-      - '.github/workflows/**.yml'
-      - '.github/workflows/**.yaml'
-      - '.github/workflows/scripts/**'
-  pull_request:
-    branches: [ main ]
-    paths:
-      - '.github/workflows/**.yml'
-      - '.github/workflows/**.yaml'
-      - '.github/workflows/scripts/**'
-
-# Sets permissions of the GITHUB_TOKEN to allow updating workflow files
 permissions:
-  contents: write      # Needed to push commits
-  pull-requests: write # Needed to create pull requests
-  
+  contents: write
+  pull-requests: write
 jobs:
   cleanup:
     runs-on: ubuntu-latest
     name: Cleanup and Optimize CI
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.10'
-          
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install pyyaml psutil
-          
-      - name: Create script files
-        run: |
-          # Create necessary directories
-          mkdir -p .github/workflows/scripts
-          mkdir -p .github/hooks
-          mkdir -p docs
-          
-          # Ensure all script files are executable
-          if [ -d .github/workflows/scripts ]; then
-            chmod +x .github/workflows/scripts/*.py 2>/dev/null || true
-          fi
-          
-          # Create directories for artifacts if they don't exist
-          mkdir -p ci_artifacts/metrics
-          mkdir -p ci_artifacts/linting
-          mkdir -p ci_artifacts/workflow_validation
-          
-          echo "Directory structure prepared for CI"
-      
-      - name: Run lint_python_files.py only on existing Python files
-        run: |
-          # Find Python files in the repo
-          PYTHON_FILES=$(find . -name "*.py" -not -path "./.*" -not -path "*/\.*" -not -path "*/venv/*" | tr '\n' ' ')
-          
-          if [ -n "$PYTHON_FILES" ]; then
-            echo "Running lint on Python files"
-            python .github/workflows/scripts/lint_python_files.py $PYTHON_FILES || echo "Linting found issues but continuing"
-          else
-            echo "No Python files found to lint"
-          fi
-      
-      - name: Run Ruff auto-fix script
-        if: ${{ !cancelled() }}
-        run: |
-          # Install ruff if not already installed
-          pip install ruff || echo "Failed to install ruff but continuing"
-          
-          # Run the auto-fix script
-          python .github/workflows/scripts/fix_ruff_issues.py . ci_artifacts/linting/ruff_report.md || echo "Ruff auto-fix found issues but continuing"
-          
-          # Display report if it exists
-          if [ -f ci_artifacts/linting/ruff_report.md ]; then
-            echo "Ruff auto-fix report:"
-            cat ci_artifacts/linting/ruff_report.md
-          fi
-      
-      - name: Run Service Directory Ruff auto-fix
-        if: ${{ !cancelled() }}
-        run: |
-          # Run the service-specific Ruff fix script
-          python .github/workflows/scripts/fix_service_ruff_issues.py || echo "Service Ruff auto-fix found issues but continuing"
-          
-          # Display report if it exists
-          if [ -f ci_artifacts/linting/service_ruff_report.md ]; then
-            echo "Service Ruff auto-fix report:"
-            cat ci_artifacts/linting/service_ruff_report.md
-          fi
-      
-      - name: Fix indentation issues in test files
-        if: ${{ !cancelled() }}
-        run: |
-          python .github/workflows/scripts/fix_ci_issues.py || echo "Fix issues script failed but continuing"
-          
-      - name: Ensure unique artifact names
-        if: ${{ !cancelled() }}
-        run: |
-          python .github/workflows/scripts/ensure_unique_artifacts.py || echo "Unique artifacts script failed but continuing"
-      
-      - name: Optimize CI workflows
-        if: ${{ !cancelled() }}
-        run: |
-          python .github/workflows/scripts/optimize_ci.py || echo "Optimization failed but continuing"
-      
-      - name: Remove duplicate workflow sections
-        if: ${{ !cancelled() }}
-        run: |
-          cat > .github/workflows/scripts/remove_duplicate_sections.py << 'EOF'
-          #!/usr/bin/env python3
-          """
-          Remove Duplicate Workflow Sections
-          
-          This script analyzes workflow files and removes duplicate job, name, and on sections
-          that might have been accidentally duplicated during edits.
-          """
-          
-          import os
-          import glob
-          import re
-          
-          def clean_workflow_files():
-              """Find and clean workflow files by removing duplicates"""
-              print("Cleaning workflow files...")
-              
-              # Find all workflow files
-              workflow_files = glob.glob(".github/workflows/*.yml") + glob.glob(".github/workflows/*.yaml")
-              workflow_files = [f for f in workflow_files if not f.endswith("ci-cleanup.yml")]
-              
-              if not workflow_files:
-                  print("No workflow files found.")
-                  return
-                  
-              for file_path in workflow_files:
-                  print(f"Checking {file_path} for duplicates...")
-                  
-                  with open(file_path, 'r') as f:
-                      content = f.read()
-                  
-                  # Remove duplicate name: sections
-                  name_match = re.search(r'name:\s*([^\n]+)', content)
-                  if name_match:
-                      workflow_name = name_match.group(1).strip()
-                      pattern = rf'name:\s*{re.escape(workflow_name)}'
-                      matches = re.finditer(pattern, content)
-                      positions = [m.start() for m in matches]
-                      
-                      if len(positions) > 1:
-                          print(f"  • Found {len(positions)} duplicate workflow name declarations")
-                          # Keep the first occurrence, remove others
-                          sections_to_remove = positions[1:]
-                          
-                          # Create a new content without duplicate sections
-                          for pos in reversed(sections_to_remove):
-                              # Find the end of the line
-                              line_end = content.find('\n', pos)
-                              if line_end == -1:
-                                  line_end = len(content)
-                              
-                              # Remove the line
-                              content = content[:pos] + content[line_end+1:]
-                          
-                          print(f"  ✓ Removed {len(sections_to_remove)} duplicate name declarations")
-                  
-                  # Remove duplicate "on:" sections
-                  on_sections = re.findall(r'(\non:(?:\s+[\w-]+:(?:\s+[\w-]+:(?:\s+- [^\n]+)*)*)+)', content)
-                  if len(on_sections) > 1:
-                      print(f"  • Found {len(on_sections)} on: sections")
-                      # Keep the first one, remove the others
-                      for section in on_sections[1:]:
-                          content = content.replace(section, '')
-                      print(f"  ✓ Removed {len(on_sections)-1} duplicate on: sections")
-                  
-                  # Remove duplicate "jobs:" sections
-                  jobs_sections = re.findall(r'(\njobs:(?:\s+[\w-]+:(?:\s+[\w-]+:(?:\s+- [^\n]+)*)*)+)', content)
-                  if len(jobs_sections) > 1:
-                      print(f"  • Found {len(jobs_sections)} jobs: sections")
-                      # This is more complex - we need to merge job definitions
-                      print(f"  ⚠ Multiple jobs sections found, manual review recommended")
-                  
-                  # Write back the cleaned content
-                  if content != open(file_path, 'r').read():
-                      with open(file_path, 'w') as f:
-                          f.write(content)
-                      print(f"  ✓ Updated {file_path} with cleaned content")
-                  else:
-                      print(f"  ✓ No duplicates to remove in {file_path}")
-          
-          if __name__ == "__main__":
-              clean_workflow_files()
-          EOF
-          
-          chmod +x .github/workflows/scripts/remove_duplicate_sections.py
-          python .github/workflows/scripts/remove_duplicate_sections.py || echo "Remove duplicates script failed but continuing"
-      
-      - name: Commit changes if any
-        if: github.event_name != 'pull_request'
-        run: |
-          git config user.name "GitHub CI Cleanup"
-          git config user.email "action@github.com"
-          
-          if git diff --quiet; then
-            echo "No changes to commit"
-            exit 0
-          fi
-          
-          # Count the number of changed files
-          CHANGED_FILES=$(git diff --name-only | wc -l)
-          
-          # Apply changes directly to the branch - no need for a PR for simple fixes
-          echo "Making direct commit with $CHANGED_FILES changed files"
-          git add .
-          git commit -m "🧹 CI: Clean up and optimize workflow files [skip ci]"
-          
-          # Let the user know we're not pushing in automated mode to avoid permission issues
-          echo "Changes committed but not pushed to avoid permission issues."
-          echo "The changes will be logged in the workflow summary for manual review."
-          
-          # List the files that would be pushed for the workflow summary
-          git diff --name-only HEAD~1 > changed_files.txt
-      
-      - name: Add detailed job summary
-        run: |
-          echo "# CI Cleanup and Optimization Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "The following files were optimized:" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "```" >> $GITHUB_STEP_SUMMARY
-          if [ -f "changed_files.txt" ]; then
-            cat changed_files.txt >> $GITHUB_STEP_SUMMARY
-          else
-            echo "No changes were made" >> $GITHUB_STEP_SUMMARY
-          fi
-          echo "```" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## Applied Optimizations" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Fixed Python linting issues" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Fixed indentation issues in test files" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Ensured unique artifact names to prevent conflicts" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Optimized CI workflows for better performance" >> $GITHUB_STEP_SUMMARY
-          echo "- ✅ Removed duplicate workflow sections" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## How to Apply These Changes" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Since GitHub Actions has limited permissions to update workflow files, you'll need to:" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "1. Run the cleanup script locally" >> $GITHUB_STEP_SUMMARY
-          echo "   ```bash" >> $GITHUB_STEP_SUMMARY
-          echo "   python .github/workflows/scripts/fix_ci_issues.py" >> $GITHUB_STEP_SUMMARY
-          echo "   python .github/workflows/scripts/fix_service_ruff_issues.py" >> $GITHUB_STEP_SUMMARY
-          echo "   ```" >> $GITHUB_STEP_SUMMARY
-          echo "2. Commit and push the changes to your branch" >> $GITHUB_STEP_SUMMARY
-          echo "3. Create a PR if needed" >> $GITHUB_STEP_SUMMARY 
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 1
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+    - name: Install dependencies
+      run: 'python -m pip install --upgrade pip
+
+        pip install pyyaml psutil
+
+        '
+    - name: Create script files
+      run: "# Create necessary directories\nmkdir -p .github/workflows/scripts\nmkdir -p .github/hooks\nmkdir -p docs\n\n# Ensure all script files are executable\nif [ -d .github/workflows/scripts ]; then\n  chmod +x .github/workflows/scripts/*.py 2>/dev/null || true\nfi\n\n# Create directories for artifacts if they don't exist\nmkdir -p ci_artifacts/metrics\nmkdir -p ci_artifacts/linting\nmkdir -p ci_artifacts/workflow_validation\n\necho \"Directory structure prepared for CI\"\n"
+    - name: Run lint_python_files.py only on existing Python files
+      run: "# Find Python files in the repo\nPYTHON_FILES=$(find . -name \"*.py\" -not -path \"./.*\" -not -path \"*/\\.*\" -not -path \"*/venv/*\" | tr '\\n' ' ')\n\nif [ -n \"$PYTHON_FILES\" ]; then\n  echo \"Running lint on Python files\"\n  python .github/workflows/scripts/lint_python_files.py $PYTHON_FILES || echo \"Linting found issues but continuing\"\nelse\n  echo \"No Python files found to lint\"\nfi\n"
+    - name: Run Ruff auto-fix script
+      if: ${{ !cancelled() }}
+      run: "# Install ruff if not already installed\npip install ruff || echo \"Failed to install ruff but continuing\"\n\n# Run the auto-fix script\npython .github/workflows/scripts/fix_ruff_issues.py . ci_artifacts/linting/ruff_report.md || echo \"Ruff auto-fix found issues but continuing\"\n\n# Display report if it exists\nif [ -f ci_artifacts/linting/ruff_report.md ]; then\n  echo \"Ruff auto-fix report:\"\n  cat ci_artifacts/linting/ruff_report.md\nfi\n"
+    - name: Run Service Directory Ruff auto-fix
+      if: ${{ !cancelled() }}
+      run: "# Run the service-specific Ruff fix script\npython .github/workflows/scripts/fix_service_ruff_issues.py || echo \"Service Ruff auto-fix found issues but continuing\"\n\n# Display report if it exists\nif [ -f ci_artifacts/linting/service_ruff_report.md ]; then\n  echo \"Service Ruff auto-fix report:\"\n  cat ci_artifacts/linting/service_ruff_report.md\nfi\n"
+    - name: Fix indentation issues in test files
+      if: ${{ !cancelled() }}
+      run: 'python .github/workflows/scripts/fix_ci_issues.py || echo "Fix issues script failed but continuing"
+
+        '
+    - name: Ensure unique artifact names
+      if: ${{ !cancelled() }}
+      run: 'python .github/workflows/scripts/ensure_unique_artifacts.py || echo "Unique artifacts script failed but continuing"
+
+        '
+    - name: Optimize CI workflows
+      if: ${{ !cancelled() }}
+      run: 'python .github/workflows/scripts/optimize_ci.py || echo "Optimization failed but continuing"
+
+        '
+    - name: Remove duplicate workflow sections
+      if: ${{ !cancelled() }}
+      run: "cat > .github/workflows/scripts/remove_duplicate_sections.py << 'EOF'\n#!/usr/bin/env python3\n\"\"\"\nRemove Duplicate Workflow Sections\n\nThis script analyzes workflow files and removes duplicate job, name, and on sections\nthat might have been accidentally duplicated during edits.\n\"\"\"\n\nimport os\nimport glob\nimport re\n\ndef clean_workflow_files():\n    \"\"\"Find and clean workflow files by removing duplicates\"\"\"\n    print(\"Cleaning workflow files...\")\n    \n    # Find all workflow files\n    workflow_files = glob.glob(\".github/workflows/*.yml\") + glob.glob(\".github/workflows/*.yaml\")\n    workflow_files = [f for f in workflow_files if not f.endswith(\"ci-cleanup.yml\")]\n    \n    if not workflow_files:\n        print(\"No workflow files found.\")\n        return\n        \n    for file_path in workflow_files:\n        print(f\"Checking {file_path} for duplicates...\")\n        \n        with open(file_path, 'r') as f:\n            content = f.read()\n        \n        # Remove duplicate name: sections\n        name_match = re.search(r'name:\\s*([^\\n]+)', content)\n        if name_match:\n            workflow_name = name_match.group(1).strip()\n            pattern = rf'name:\\s*{re.escape(workflow_name)}'\n            matches = re.finditer(pattern, content)\n            positions = [m.start() for m in matches]\n            \n            if len(positions) > 1:\n                print(f\"  • Found {len(positions)} duplicate workflow name declarations\")\n                # Keep the first occurrence, remove others\n                sections_to_remove = positions[1:]\n                \n                # Create a new content without duplicate sections\n                for pos in reversed(sections_to_remove):\n                    # Find the end of the line\n                    line_end = content.find('\\n', pos)\n                    if line_end == -1:\n                        line_end = len(content)\n                    \n                    # Remove the line\n                    content = content[:pos] + content[line_end+1:]\n                \n                print(f\"  ✓ Removed {len(sections_to_remove)} duplicate name declarations\")\n        \n        # Remove duplicate \"on:\" sections\n        on_sections = re.findall(r'(\\non:(?:\\s+[\\w-]+:(?:\\s+[\\w-]+:(?:\\s+- [^\\n]+)*)*)+)', content)\n        if len(on_sections) > 1:\n            print(f\"  • Found {len(on_sections)} on: sections\")\n            # Keep the first one, remove the others\n            for section in on_sections[1:]:\n                content = content.replace(section, '')\n            print(f\"  ✓ Removed {len(on_sections)-1} duplicate on: sections\")\n        \n        # Remove duplicate \"jobs:\" sections\n        jobs_sections = re.findall(r'(\\njobs:(?:\\s+[\\w-]+:(?:\\s+[\\w-]+:(?:\\s+- [^\\n]+)*)*)+)', content)\n        if len(jobs_sections) > 1:\n            print(f\"  • Found {len(jobs_sections)} jobs: sections\")\n            # This is more complex - we need to merge job definitions\n            print(f\"  ⚠ Multiple jobs sections found, manual review recommended\")\n        \n        # Write back the cleaned content\n        if content != open(file_path, 'r').read():\n            with open(file_path, 'w') as f:\n                f.write(content)\n            print(f\"  ✓ Updated {file_path} with cleaned content\")\n        else:\n            print(f\"  ✓ No duplicates to remove in {file_path}\")\n\nif __name__ == \"__main__\":\n    clean_workflow_files()\nEOF\n\nchmod +x .github/workflows/scripts/remove_duplicate_sections.py\npython .github/workflows/scripts/remove_duplicate_sections.py || echo \"Remove duplicates script failed but continuing\"\n"
+    - name: Commit changes if any
+      if: github.event_name != 'pull_request'
+      run: "git config user.name \"GitHub CI Cleanup\"\ngit config user.email \"action@github.com\"\n\nif git diff --quiet; then\n  echo \"No changes to commit\"\n  exit 0\nfi\n\n# Count the number of changed files\nCHANGED_FILES=$(git diff --name-only | wc -l)\n\n# Apply changes directly to the branch - no need for a PR for simple fixes\necho \"Making direct commit with $CHANGED_FILES changed files\"\ngit add .\ngit commit -m \"\U0001F9F9 CI: Clean up and optimize workflow files [skip ci]\"\n\n# Let the user know we're not pushing in automated mode to avoid permission issues\necho \"Changes committed but not pushed to avoid permission issues.\"\necho \"The changes will be logged in the workflow summary for manual review.\"\n\n# List the files that would be pushed for the workflow summary\ngit diff --name-only HEAD~1 > changed_files.txt\n"
+    - name: Add detailed job summary
+      run: "echo \"# CI Cleanup and Optimization Results\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"The following files were optimized:\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"```\" >> $GITHUB_STEP_SUMMARY\nif [ -f \"changed_files.txt\" ]; then\n  cat changed_files.txt >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"No changes were made\" >> $GITHUB_STEP_SUMMARY\nfi\necho \"```\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"## Applied Optimizations\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"- ✅ Fixed Python linting issues\" >> $GITHUB_STEP_SUMMARY\necho \"- ✅ Fixed indentation issues in test files\" >> $GITHUB_STEP_SUMMARY\necho \"- ✅ Ensured unique artifact names to prevent conflicts\" >> $GITHUB_STEP_SUMMARY\necho \"- ✅ Optimized CI workflows for better performance\" >> $GITHUB_STEP_SUMMARY\necho \"- ✅ Removed duplicate workflow sections\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"## How to Apply These Changes\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"Since GitHub Actions has limited permissions to update workflow files, you'll need to:\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"1. Run the cleanup script locally\" >> $GITHUB_STEP_SUMMARY\necho \"   ```bash\" >> $GITHUB_STEP_SUMMARY\necho \"   python .github/workflows/scripts/fix_ci_issues.py\" >> $GITHUB_STEP_SUMMARY\necho \"   python .github/workflows/scripts/fix_service_ruff_issues.py\" >> $GITHUB_STEP_SUMMARY\necho \"   ```\" >> $GITHUB_STEP_SUMMARY\necho \"2. Commit and push the changes to your branch\" >> $GITHUB_STEP_SUMMARY\necho \"3. Create a PR if needed\" >> $GITHUB_STEP_SUMMARY "
+'on':
+  workflow_dispatch: null
